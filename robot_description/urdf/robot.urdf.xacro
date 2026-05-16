@@ -1,0 +1,589 @@
+<?xml version="1.0"?>
+<!--
+  AGV Robot URDF (Xacro)
+  ========================
+  Based on datasheet dimensions:
+    Body (L x W x H):    927 mm x 758 mm x 300 mm (total)
+    Lower chassis:       927 mm x 758 mm x 197 mm
+    Jacking platform:    850 mm x 650 mm x 103 mm
+    Ground clearance:     39.5 mm
+    Drive wheel radius:   80 mm  (R80)
+    Wheel track width:   610 mm  (from front-view drawing)
+    Drive mode:          Two-wheel differential
+    Navigation:          Laser SLAM (2D LiDAR)
+    Weight (w/ battery): 170 kg
+    Load capacity:       600 kg
+    Rotation diameter:  1015 mm
+
+  Coordinate convention (ROS REP-103):
+    +X  Forward (front of robot)
+    +Y  Left
+    +Z  Up
+    base_link origin at ground level, geometric center of robot
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="agv_robot">
+
+  <!-- ═══════════════════════════════════════════════════════════
+       PROPERTIES
+  ═══════════════════════════════════════════════════════════════ -->
+
+  <!-- Lower chassis body -->
+  <xacro:property name="body_length"       value="0.927"/>
+  <xacro:property name="body_width"        value="0.758"/>
+  <xacro:property name="body_height"       value="0.197"/>
+
+  <!-- Top jacking platform -->
+  <xacro:property name="platform_length"   value="0.850"/>
+  <xacro:property name="platform_width"    value="0.650"/>
+  <xacro:property name="platform_height"   value="0.103"/>  <!-- 300 - 197 mm -->
+
+  <!-- Mounting hole on top platform (visual) -->
+  <xacro:property name="mount_hole_radius" value="0.085"/>
+
+  <!-- Ground clearance (bottom of chassis to floor) -->
+  <xacro:property name="ground_clearance"  value="0.0395"/>
+
+  <!-- Drive wheels -->
+  <xacro:property name="wheel_radius"      value="0.080"/>
+  <xacro:property name="wheel_width"       value="0.052"/>
+  <!-- Track width from front-view drawing (610 mm centre-to-centre) -->
+  <xacro:property name="wheel_separation"  value="0.610"/>
+
+  <!-- Passive caster wheels (spherical) -->
+  <xacro:property name="caster_radius"     value="0.020"/>
+  <!-- Inset from body corners -->
+  <xacro:property name="caster_x_offset"  value="0.100"/>
+  <xacro:property name="caster_y_offset"  value="0.075"/>
+
+  <!-- Derived Z positions (all relative to base_link at ground) -->
+  <!-- Drive wheel axle height -->
+  <xacro:property name="wheel_z"           value="${wheel_radius}"/>
+  <!-- Body (chassis) centre height -->
+  <xacro:property name="body_z"            value="${ground_clearance + body_height * 0.5}"/>
+  <!-- Top of chassis (= bottom of platform) -->
+  <xacro:property name="body_top_z"        value="${ground_clearance + body_height}"/>
+  <!-- Platform centre height -->
+  <xacro:property name="platform_z"        value="${body_top_z + platform_height * 0.5}"/>
+
+  <!-- Mass budget (total ~170 kg with battery) -->
+  <xacro:property name="chassis_mass"      value="130.0"/>
+  <xacro:property name="platform_mass"     value="15.0"/>
+  <xacro:property name="wheel_mass"        value="6.0"/>
+  <xacro:property name="caster_mass"       value="0.5"/>
+  <xacro:property name="lidar_mass"        value="0.8"/>
+  <xacro:property name="imu_mass"          value="0.05"/>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       MATERIALS
+  ═══════════════════════════════════════════════════════════════ -->
+  <material name="mat_dark_gray">
+    <color rgba="0.25 0.25 0.25 1.0"/>
+  </material>
+  <material name="mat_light_gray">
+    <color rgba="0.72 0.72 0.72 1.0"/>
+  </material>
+  <material name="mat_black">
+    <color rgba="0.08 0.08 0.08 1.0"/>
+  </material>
+  <material name="mat_orange">
+    <color rgba="1.00 0.55 0.00 1.0"/>
+  </material>
+  <material name="mat_cyan">
+    <color rgba="0.00 0.90 0.90 1.0"/>
+  </material>
+  <material name="mat_red">
+    <color rgba="0.85 0.10 0.10 1.0"/>
+  </material>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       INERTIA HELPER MACROS
+  ═══════════════════════════════════════════════════════════════ -->
+
+  <!-- Solid box inertia: l=x, w=y, h=z -->
+  <xacro:macro name="inertia_box" params="m l w h">
+    <inertia
+      ixx="${m*(w*w + h*h)/12.0}" ixy="0.0" ixz="0.0"
+      iyy="${m*(l*l + h*h)/12.0}" iyz="0.0"
+      izz="${m*(l*l + w*w)/12.0}"/>
+  </xacro:macro>
+
+  <!-- Solid cylinder inertia: axis along Z -->
+  <xacro:macro name="inertia_cylinder_z" params="m r h">
+    <inertia
+      ixx="${m*(3.0*r*r + h*h)/12.0}" ixy="0.0" ixz="0.0"
+      iyy="${m*(3.0*r*r + h*h)/12.0}" iyz="0.0"
+      izz="${m*r*r/2.0}"/>
+  </xacro:macro>
+
+  <!-- Solid cylinder inertia: axis along Y (for wheels) -->
+  <xacro:macro name="inertia_cylinder_y" params="m r h">
+    <inertia
+      ixx="${m*(3.0*r*r + h*h)/12.0}" ixy="0.0" ixz="0.0"
+      iyy="${m*r*r/2.0}"              iyz="0.0"
+      izz="${m*(3.0*r*r + h*h)/12.0}"/>
+  </xacro:macro>
+
+  <!-- Solid sphere inertia -->
+  <xacro:macro name="inertia_sphere" params="m r">
+    <inertia
+      ixx="${2.0*m*r*r/5.0}" ixy="0.0" ixz="0.0"
+      iyy="${2.0*m*r*r/5.0}" iyz="0.0"
+      izz="${2.0*m*r*r/5.0}"/>
+  </xacro:macro>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       DRIVE WHEEL MACRO
+  ═══════════════════════════════════════════════════════════════ -->
+  <xacro:macro name="drive_wheel" params="name parent x y">
+    <link name="${name}">
+
+      <!-- Rubber tyre (black) -->
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2.0} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="mat_black"/>
+      </visual>
+
+      <!-- Orange aluminium rim ring -->
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2.0} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius * 0.70}" length="${wheel_width + 0.006}"/>
+        </geometry>
+        <material name="mat_orange"/>
+      </visual>
+
+      <!-- Collision (single cylinder for the tyre) -->
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2.0} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+      </collision>
+
+      <inertial>
+        <mass value="${wheel_mass}"/>
+        <origin xyz="0 0 0"/>
+        <xacro:inertia_cylinder_y m="${wheel_mass}" r="${wheel_radius}" h="${wheel_width}"/>
+      </inertial>
+    </link>
+
+    <joint name="${name}_joint" type="continuous">
+      <parent link="${parent}"/>
+      <child  link="${name}"/>
+      <origin xyz="${x} ${y} ${wheel_z}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="200.0" velocity="3.0"/>
+      <dynamics damping="0.05" friction="0.1"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       PASSIVE CASTER MACRO  (fixed spherical — frictionless in sim)
+  ═══════════════════════════════════════════════════════════════ -->
+  <xacro:macro name="caster_wheel" params="name parent x y">
+    <link name="${name}">
+      <visual>
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+        <material name="mat_black"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <mass value="${caster_mass}"/>
+        <origin xyz="0 0 0"/>
+        <xacro:inertia_sphere m="${caster_mass}" r="${caster_radius}"/>
+      </inertial>
+    </link>
+
+    <joint name="${name}_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child  link="${name}"/>
+      <!-- Casters sit at ground level: z = caster_radius -->
+      <origin xyz="${x} ${y} ${caster_radius}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       BASE FOOTPRINT  (nav2 standard: 2D projection on ground)
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="base_footprint">
+    <visual>
+      <geometry><box size="0.001 0.001 0.001"/></geometry>
+    </visual>
+  </link>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       BASE LINK  (ground level, geometric centre)
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="base_link">
+    <visual>
+      <geometry><box size="0.001 0.001 0.001"/></geometry>
+    </visual>
+  </link>
+
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child  link="base_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       LOWER CHASSIS BODY
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="chassis_link">
+
+    <!-- Main chassis shell (light grey) -->
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${body_length} ${body_width} ${body_height}"/>
+      </geometry>
+      <material name="mat_light_gray"/>
+    </visual>
+
+    <!-- Bumper / skirt strip (black perimeter, 15 mm tall at bottom) -->
+    <visual>
+      <origin xyz="0 0 ${-body_height*0.5 + 0.0075}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${body_length + 0.004} ${body_width + 0.004} 0.015"/>
+      </geometry>
+      <material name="mat_black"/>
+    </visual>
+
+    <!-- Cyan LED strip — front face, lower area -->
+    <visual>
+      <origin xyz="${body_length*0.5 - 0.002} 0.030 ${-body_height*0.5 + 0.030}" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.004 0.150 0.008"/>
+      </geometry>
+      <material name="mat_cyan"/>
+    </visual>
+
+    <!-- Cyan LED strip — right side (small indicator, image shows left rear) -->
+    <visual>
+      <origin xyz="${-body_length*0.5 + 0.025} ${body_width*0.5 - 0.002} ${-body_height*0.5 + 0.030}" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.030 0.004 0.008"/>
+      </geometry>
+      <material name="mat_cyan"/>
+    </visual>
+
+    <!-- Emergency stop button (red, front-left panel) -->
+    <visual>
+      <origin xyz="${-body_length*0.5 + 0.090} ${-body_width*0.5 - 0.001} ${-body_height*0.5 + 0.040}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.012" length="0.004"/>
+      </geometry>
+      <material name="mat_red"/>
+    </visual>
+
+    <!-- Brand logo plate area (front face centre) -->
+    <visual>
+      <origin xyz="${body_length*0.5 - 0.002} 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.004 0.100 0.060"/>
+      </geometry>
+      <material name="mat_dark_gray"/>
+    </visual>
+
+    <!-- Single collision box for whole chassis -->
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${body_length} ${body_width} ${body_height}"/>
+      </geometry>
+    </collision>
+
+    <inertial>
+      <mass value="${chassis_mass}"/>
+      <origin xyz="0 0 0"/>
+      <xacro:inertia_box m="${chassis_mass}" l="${body_length}" w="${body_width}" h="${body_height}"/>
+    </inertial>
+  </link>
+
+  <joint name="chassis_joint" type="fixed">
+    <parent link="base_link"/>
+    <child  link="chassis_link"/>
+    <origin xyz="0 0 ${body_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       TOP JACKING PLATFORM  (850 × 650 × 103 mm, dark grey)
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="platform_link">
+
+    <!-- Platform surface -->
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${platform_length} ${platform_width} ${platform_height}"/>
+      </geometry>
+      <material name="mat_dark_gray"/>
+    </visual>
+
+    <!-- Central circular mounting hole / ring (visual) -->
+    <visual>
+      <origin xyz="-0.050 0 ${platform_height*0.5 + 0.002}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${mount_hole_radius}" length="0.004"/>
+      </geometry>
+      <material name="mat_black"/>
+    </visual>
+    <!-- Inner hole fill (slightly smaller, same level — gives ring effect) -->
+    <visual>
+      <origin xyz="-0.050 0 ${platform_height*0.5 + 0.004}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${mount_hole_radius * 0.70}" length="0.004"/>
+      </geometry>
+      <material name="mat_dark_gray"/>
+    </visual>
+
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${platform_length} ${platform_width} ${platform_height}"/>
+      </geometry>
+    </collision>
+
+    <inertial>
+      <mass value="${platform_mass}"/>
+      <origin xyz="0 0 0"/>
+      <xacro:inertia_box m="${platform_mass}" l="${platform_length}" w="${platform_width}" h="${platform_height}"/>
+    </inertial>
+  </link>
+
+  <joint name="platform_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child  link="platform_link"/>
+    <!-- Platform sits flush on top of chassis (relative to chassis centre) -->
+    <origin xyz="0 0 ${body_height*0.5 + platform_height*0.5}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       DRIVE WHEELS  (differential pair, centred longitudinally)
+  ═══════════════════════════════════════════════════════════════ -->
+  <xacro:drive_wheel
+    name="left_wheel"  parent="base_link"
+    x="0.0"  y="${wheel_separation * 0.5}"/>
+
+  <xacro:drive_wheel
+    name="right_wheel" parent="base_link"
+    x="0.0"  y="${-wheel_separation * 0.5}"/>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       PASSIVE CASTER WHEELS  (4× corners)
+  ═══════════════════════════════════════════════════════════════ -->
+  <xacro:caster_wheel
+    name="caster_front_left"  parent="base_link"
+    x="${ body_length*0.5 - caster_x_offset}"
+    y="${ body_width*0.5  - caster_y_offset}"/>
+
+  <xacro:caster_wheel
+    name="caster_front_right" parent="base_link"
+    x="${ body_length*0.5 - caster_x_offset}"
+    y="${-body_width*0.5  + caster_y_offset}"/>
+
+  <xacro:caster_wheel
+    name="caster_rear_left"   parent="base_link"
+    x="${-body_length*0.5 + caster_x_offset}"
+    y="${ body_width*0.5  - caster_y_offset}"/>
+
+  <xacro:caster_wheel
+    name="caster_rear_right"  parent="base_link"
+    x="${-body_length*0.5 + caster_x_offset}"
+    y="${-body_width*0.5  + caster_y_offset}"/>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       2D LiDAR  (Laser SLAM navigation sensor)
+       Mounted on top-front of platform (facing forward)
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="laser_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.042" length="0.058"/>
+      </geometry>
+      <material name="mat_black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.042" length="0.058"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="${lidar_mass}"/>
+      <origin xyz="0 0 0"/>
+      <xacro:inertia_cylinder_z m="${lidar_mass}" r="0.042" h="0.058"/>
+    </inertial>
+  </link>
+
+  <joint name="laser_joint" type="fixed">
+    <parent link="platform_link"/>
+    <child  link="laser_link"/>
+    <!-- Slightly forward of centre, sitting on top of platform -->
+    <origin xyz="${platform_length*0.5 - 0.100} 0 ${platform_height*0.5 + 0.029}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       IMU / GYROSCOPE
+       Positioned at measured offset (325.9 mm from longitudinal
+       centre, visible in top-view drawing)
+  ═══════════════════════════════════════════════════════════════ -->
+  <link name="imu_link">
+    <visual>
+      <origin xyz="0 0 0"/>
+      <geometry>
+        <box size="0.050 0.050 0.010"/>
+      </geometry>
+      <material name="mat_dark_gray"/>
+    </visual>
+    <inertial>
+      <mass value="${imu_mass}"/>
+      <origin xyz="0 0 0"/>
+      <xacro:inertia_box m="${imu_mass}" l="0.050" w="0.050" h="0.010"/>
+    </inertial>
+  </link>
+
+  <joint name="imu_joint" type="fixed">
+    <parent link="chassis_link"/>
+    <child  link="imu_link"/>
+    <!-- Y offset = 325.9 mm from drawing; inside lower chassis layer -->
+    <origin xyz="0 0.3259 ${-body_height*0.5 + 0.025}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       GAZEBO SIMULATION PLUGINS  (ROS 2 / gz-sim)
+  ═══════════════════════════════════════════════════════════════ -->
+
+  <!-- Frictionless casters in Gazebo -->
+  <gazebo reference="caster_front_left">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>100.0</kd>
+  </gazebo>
+  <gazebo reference="caster_front_right">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>100.0</kd>
+  </gazebo>
+  <gazebo reference="caster_rear_left">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>100.0</kd>
+  </gazebo>
+  <gazebo reference="caster_rear_right">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>100.0</kd>
+  </gazebo>
+
+  <!-- Drive wheel friction -->
+  <gazebo reference="left_wheel">
+    <mu1>1.5</mu1>
+    <mu2>1.5</mu2>
+    <kp>1000000.0</kp>
+    <kd>10.0</kd>
+  </gazebo>
+  <gazebo reference="right_wheel">
+    <mu1>1.5</mu1>
+    <mu2>1.5</mu2>
+    <kp>1000000.0</kp>
+    <kd>10.0</kd>
+  </gazebo>
+
+  <!-- ── Differential Drive plugin (gz-sim / ros2_control compatible) ── -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system"
+            name="gz::sim::systems::DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>${wheel_separation}</wheel_separation>
+      <wheel_radius>${wheel_radius}</wheel_radius>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <topic>cmd_vel</topic>
+      <odom_topic>odom</odom_topic>
+      <tf_topic>tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_footprint</child_frame_id>
+      <max_linear_acceleration>1.0</max_linear_acceleration>
+      <max_angular_acceleration>2.0</max_angular_acceleration>
+    </plugin>
+
+    <!-- Joint State publisher -->
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+  </gazebo>
+
+  <!-- ── 2D LiDAR sensor ── -->
+  <gazebo reference="laser_link">
+    <sensor name="laser" type="ray">
+      <pose>0 0 0 0 0 0</pose>
+      <always_on>true</always_on>
+      <update_rate>15</update_rate>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>720</samples>
+            <resolution>1</resolution>
+            <min_angle>${-pi}</min_angle>
+            <max_angle>${pi}</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.10</min>
+          <max>30.0</max>
+          <resolution>0.01</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </ray>
+      <plugin filename="gz-sim-sensors-system"
+              name="gz::sim::systems::Sensors">
+        <render_engine>ogre2</render_engine>
+      </plugin>
+      <topic>scan</topic>
+    </sensor>
+  </gazebo>
+
+  <!-- ── IMU sensor ── -->
+  <gazebo reference="imu_link">
+    <sensor name="imu_sensor" type="imu">
+      <always_on>true</always_on>
+      <update_rate>200</update_rate>
+      <topic>imu</topic>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>2e-4</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>2e-4</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>2e-4</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>1.7e-2</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>1.7e-2</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>1.7e-2</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+</robot>
